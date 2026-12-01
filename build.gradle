@@ -1,0 +1,45 @@
+plugins {
+    id 'java'
+    id 'application'
+    id 'com.github.johnrengelman.shadow' version '8.1.1'
+}
+
+group = 'com.atlaspacker'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // 打包算法来自 libGDX 官方 gdx-tools（Apache-2.0），只取 TexturePacker，不要它的编辑器/后端依赖
+    implementation 'com.badlogicgames.gdx:gdx:1.13.1'
+    implementation('com.badlogicgames.gdx:gdx-tools:1.13.1') {
+        exclude group: 'com.badlogicgames.gdx', module: 'gdx-backend-lwjgl'
+        exclude group: 'com.badlogicgames.gdx', module: 'gdx-backend-lwjgl3'
+        exclude group: 'com.badlogicgames.gdx', module: 'gdx-freetype'
+        exclude group: 'com.badlogicgames.gdx', module: 'gdx-freetype-platform'
+        exclude group: 'org.lwjgl', module: 'lwjgl'
+        exclude group: 'org.lwjgl', module: 'lwjgl-platform'
+    }
+}
+
+application {
+    mainClass = 'com.atlaspacker.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+shadowJar {
+    archiveBaseName = 'atlaspacker'
+    archiveClassifier = ''
+    archiveVersion = ''
+    mergeServiceFiles()
+}

@@ -1,0 +1,90 @@
+name: Build AtlasPacker
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version
+        shell: bash
+        run: |
+          set -euo pipefail
+          DATE=$(TZ=Asia/Shanghai date +%Y.%m.%d)
+          OLD_SEQ=$(git tag -l "v${DATE}.*" | wc -l)
+          NEW_SEQ=$(git tag -l "v${DATE}_*" | wc -l)
+          SEQ=$(( OLD_SEQ + NEW_SEQ + 1 ))
+          VERSION_NAME="v${DATE}_${SEQ}"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "版本：${VERSION_NAME}"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle 8.2
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
+
+      - name: Build jar
+        shell: bash
+        run: gradle shadowJar --no-daemon
+
+      - name: Package Windows app image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/jpackage-in dist
+          cp build/libs/atlaspacker.jar build/jpackage-in/
+          jpackage --type app-image \
+            --name AtlasPacker \
+            --app-version 1.0.0 \
+            --input build/jpackage-in \
+            --main-jar atlaspacker.jar \
+            --main-class com.atlaspacker.Main \
+            --java-options "-Dfile.encoding=UTF-8" \
+            --add-modules java.base,java.desktop,java.logging,java.xml,java.prefs \
+            --dest dist
+          ls -R dist | head -30
+
+      - name: Zip portable build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist
+          powershell -Command "Compress-Archive -Path 'AtlasPacker' -DestinationPath 'AtlasPacker-${VERSION_NAME}-win64.zip' -CompressionLevel Optimal"
+          ls -l
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION_NAME }}
+          name: AtlasPacker ${{ env.VERSION_NAME }}
+          make_latest: true
+          body: |
+            ### AtlasPacker ${{ env.VERSION_NAME }}
+
+            绿色便携版，解压后双击 `AtlasPacker/AtlasPacker.exe` 运行，自带 Java 运行时，无需另装环境。
+
+            - 排布算法：libGDX gdx-tools TexturePacker（MaxRects 装箱，Apache-2.0）
+            - 输出：libGDX `.atlas` 文本图集，或 TexturePacker 风格 `.json`
+            - 支持：最大尺寸限制与自动分页、内边距、边缘留白、旋转、去透明边、合并子目录、2 的幂、整体缩放
+          files: dist/*.zip
