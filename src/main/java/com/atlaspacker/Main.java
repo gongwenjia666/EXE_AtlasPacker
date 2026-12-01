@@ -15,6 +15,7 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
@@ -42,10 +43,11 @@ public final class Main {
     private final JTextField outputField = new JTextField(30);
     private final JTextField nameField = new JTextField("pack", 12);
     private final JTextField scaleField = new JTextField("1.0", 6);
-    private final JSpinner maxWidth = new JSpinner(new SpinnerNumberModel(2048, 16, 16384, 16));
-    private final JSpinner maxHeight = new JSpinner(new SpinnerNumberModel(2048, 16, 16384, 16));
-    private final JSpinner padX = new JSpinner(new SpinnerNumberModel(2, 0, 64, 1));
-    private final JSpinner padY = new JSpinner(new SpinnerNumberModel(2, 0, 64, 1));
+    // 尺寸用普通文本框：随便填任意像素，不受微调框步进限制，也不会显示成 2,048
+    private final JTextField maxWidthField = new JTextField("2048", 7);
+    private final JTextField maxHeightField = new JTextField("2048", 7);
+    private final JSpinner padX = new JSpinner(new SpinnerNumberModel(2, 0, 256, 1));
+    private final JSpinner padY = new JSpinner(new SpinnerNumberModel(2, 0, 256, 1));
     private final JComboBox<String> formatBox = new JComboBox<>(new String[]{"libGDX 图集 (.atlas)", "JSON 图集 (.json)"});
     private final JComboBox<String> imageBox = new JComboBox<>(new String[]{"png", "jpg"});
     private final JCheckBox edgePadding = new JCheckBox("边缘留白", true);
@@ -54,10 +56,11 @@ public final class Main {
     private final JCheckBox combineSubdirs = new JCheckBox("合并子目录", false);
     private final JCheckBox powerOfTwo = new JCheckBox("尺寸取 2 的幂", false);
     private final JCheckBox ignoreBlank = new JCheckBox("忽略全透明图", true);
-    private final JTextArea logArea = new JTextArea(10, 60);
+    private final JTextArea logArea = new JTextArea(10, 50);
     private final JProgressBar progress = new JProgressBar();
     private final JButton packButton = new JButton("开始打包");
     private final JButton openButton = new JButton("打开输出目录");
+    private final PreviewPanel preview = new PreviewPanel();
 
     public static void main(String[] args) {
         try {
@@ -71,6 +74,13 @@ public final class Main {
     private void show() {
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setLayout(new BorderLayout(8, 8));
+
+        // 内边距微调框去掉千分位显示
+        for (JSpinner spinner : new JSpinner[]{padX, padY}) {
+            spinner.setEditor(new JSpinner.NumberEditor(spinner, "0"));
+            spinner.setPreferredSize(new Dimension(64, 26));
+            spinner.setMaximumSize(new Dimension(64, 26));
+        }
 
         JPanel form = new JPanel(new GridBagLayout());
         form.setBorder(BorderFactory.createEmptyBorder(12, 12, 4, 12));
@@ -92,6 +102,9 @@ public final class Main {
         namePanel.add(new JLabel("缩放"));
         namePanel.add(Box.createHorizontalStrut(8));
         namePanel.add(scaleField);
+        namePanel.add(Box.createHorizontalStrut(8));
+        JLabel scaleHint = smallHint("（1 = 原尺寸，0.5 = 一半）");
+        namePanel.add(scaleHint);
         namePanel.add(Box.createHorizontalGlue());
         row = addRow(form, c, row, "基本", namePanel);
 
@@ -99,11 +112,11 @@ public final class Main {
         sizePanel.setLayout(new BoxLayout(sizePanel, BoxLayout.X_AXIS));
         sizePanel.add(new JLabel("宽"));
         sizePanel.add(Box.createHorizontalStrut(6));
-        sizePanel.add(maxWidth);
+        sizePanel.add(maxWidthField);
         sizePanel.add(Box.createHorizontalStrut(14));
         sizePanel.add(new JLabel("高"));
         sizePanel.add(Box.createHorizontalStrut(6));
-        sizePanel.add(maxHeight);
+        sizePanel.add(maxHeightField);
         sizePanel.add(Box.createHorizontalStrut(18));
         sizePanel.add(new JLabel("内边距 X"));
         sizePanel.add(Box.createHorizontalStrut(6));
@@ -112,6 +125,8 @@ public final class Main {
         sizePanel.add(new JLabel("Y"));
         sizePanel.add(Box.createHorizontalStrut(6));
         sizePanel.add(padY);
+        sizePanel.add(Box.createHorizontalStrut(10));
+        sizePanel.add(smallHint("（像素，任意填 16–16384）"));
         sizePanel.add(Box.createHorizontalGlue());
         row = addRow(form, c, row, "最大尺寸", sizePanel);
 
@@ -141,20 +156,17 @@ public final class Main {
         checks.add(Box.createHorizontalStrut(8));
         checks.add(ignoreBlank);
         checks.add(Box.createHorizontalGlue());
-        row = addRow(form, c, row, "选项", checks);
-
-        JLabel hint = new JLabel("说明：把单张图片放进一个目录，输出到另一个目录。图集默认按 MaxRects 排布，超出最大尺寸会自动分页（pack.png / pack2.png…）。");
-        hint.setFont(hint.getFont().deriveFont(Font.PLAIN, hint.getFont().getSize2D() - 1f));
-        c.gridx = 0;
-        c.gridy = row;
-        c.gridwidth = 2;
-        form.add(hint, c);
+        addRow(form, c, row, "选项", checks);
 
         logArea.setEditable(false);
         logArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         JScrollPane logScroll = new JScrollPane(logArea);
         logScroll.setBorder(BorderFactory.createTitledBorder("日志"));
-        logScroll.setPreferredSize(new Dimension(720, 240));
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, logScroll, preview);
+        split.setResizeWeight(0.48);
+        split.setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
+        split.setContinuousLayout(true);
 
         JPanel bottom = new JPanel(new BorderLayout(8, 0));
         bottom.setBorder(BorderFactory.createEmptyBorder(4, 12, 12, 12));
@@ -170,7 +182,7 @@ public final class Main {
         bottom.add(buttons, BorderLayout.CENTER);
 
         frame.add(form, BorderLayout.NORTH);
-        frame.add(logScroll, BorderLayout.CENTER);
+        frame.add(split, BorderLayout.CENTER);
         frame.add(bottom, BorderLayout.SOUTH);
 
         packButton.addActionListener(e -> startPack());
@@ -178,11 +190,17 @@ public final class Main {
 
         redirectSystemStreams();
 
-        frame.pack();
-        frame.setMinimumSize(new Dimension(780, 560));
+        frame.setMinimumSize(new Dimension(1000, 620));
+        frame.setSize(1080, 680);
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
-        print("就绪。选择图片目录和输出目录后点击「开始打包」。");
+        print("就绪。选好图片目录和输出目录后点「开始打包」，右侧会显示图集预览。");
+    }
+
+    private JLabel smallHint(String text) {
+        JLabel label = new JLabel(text);
+        label.setFont(label.getFont().deriveFont(Font.PLAIN, label.getFont().getSize2D() - 2f));
+        return label;
     }
 
     private int addPathRow(JPanel form, GridBagConstraints c, int row, String label, JTextField field, boolean isInput) {
@@ -229,8 +247,22 @@ public final class Main {
         o.outputDir = new File(outputField.getText().trim());
         String name = nameField.getText().trim();
         o.packName = name.isEmpty() ? "pack" : name;
-        o.maxWidth = (Integer) maxWidth.getValue();
-        o.maxHeight = (Integer) maxHeight.getValue();
+
+        int width;
+        int height;
+        try {
+            width = Integer.parseInt(maxWidthField.getText().trim().replace(",", ""));
+            height = Integer.parseInt(maxHeightField.getText().trim().replace(",", ""));
+        } catch (NumberFormatException ex) {
+            JOptionPane.showMessageDialog(frame, "最大尺寸要填整数像素，例如 2048", "参数有误", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (width < 16 || height < 16 || width > 16384 || height > 16384) {
+            JOptionPane.showMessageDialog(frame, "最大尺寸范围是 16–16384 像素", "参数有误", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        o.maxWidth = width;
+        o.maxHeight = height;
         o.paddingX = (Integer) padX.getValue();
         o.paddingY = (Integer) padY.getValue();
         o.edgePadding = edgePadding.isSelected();
@@ -251,6 +283,7 @@ public final class Main {
         packButton.setEnabled(false);
         progress.setIndeterminate(true);
         logArea.setText("");
+        preview.clear();
 
         new SwingWorker<Void, Void>() {
             Exception error;
@@ -275,6 +308,7 @@ public final class Main {
                             String.valueOf(error.getMessage()), "打包失败", JOptionPane.ERROR_MESSAGE);
                 } else {
                     print("打包成功。");
+                    preview.load(o.outputDir, o.packName);
                 }
             }
         }.execute();
