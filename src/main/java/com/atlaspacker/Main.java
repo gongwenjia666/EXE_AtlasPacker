@@ -19,12 +19,9 @@ import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SpinnerNumberModel;
-import javax.swing.Timer;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.UIManager;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.Desktop;
 import java.awt.Dimension;
@@ -65,8 +62,6 @@ public final class Main {
     private final JButton packButton = new JButton("开始打包");
     private final JButton openButton = new JButton("打开输出目录");
     private final PreviewPanel preview = new PreviewPanel();
-    /** 目录输入框的防抖：停止输入 400ms 后再扫描，避免每敲一个字符就扫一遍盘 */
-    private final Timer sourceTimer = new Timer(400, e -> refreshSourcePreview());
 
     public static void main(String[] args) {
         try {
@@ -194,23 +189,6 @@ public final class Main {
         packButton.addActionListener(e -> startPack());
         openButton.addActionListener(e -> openOutput());
 
-        sourceTimer.setRepeats(false);
-        inputField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) {
-                sourceTimer.restart();
-            }
-
-            @Override
-            public void removeUpdate(DocumentEvent e) {
-                sourceTimer.restart();
-            }
-
-            @Override
-            public void changedUpdate(DocumentEvent e) {
-                sourceTimer.restart();
-            }
-        });
 
         redirectSystemStreams();
 
@@ -244,11 +222,8 @@ public final class Main {
             if (chooser.showOpenDialog(frame) == JFileChooser.APPROVE_OPTION) {
                 File dir = chooser.getSelectedFile();
                 field.setText(dir.getAbsolutePath());
-                if (isInput) {
-                    if (outputField.getText().trim().isEmpty()) {
-                        outputField.setText(new File(dir.getParentFile(), dir.getName() + "-packed").getAbsolutePath());
-                    }
-                    preview.loadSource(dir);
+                if (isInput && outputField.getText().trim().isEmpty()) {
+                    outputField.setText(new File(dir.getParentFile(), dir.getName() + "-packed").getAbsolutePath());
                 }
             }
         });
@@ -310,7 +285,7 @@ public final class Main {
         packButton.setEnabled(false);
         progress.setIndeterminate(true);
         logArea.setText("");
-        preview.clearAtlas();
+        preview.clear();
 
         new SwingWorker<Void, Void>() {
             Exception error;
@@ -335,7 +310,7 @@ public final class Main {
                             String.valueOf(error.getMessage()), "打包失败", JOptionPane.ERROR_MESSAGE);
                 } else {
                     print("打包成功。");
-                    preview.loadAtlas(o.outputDir, o.packName);
+                    preview.load(o.outputDir, o.packName);
                 }
             }
         }.execute();
@@ -357,19 +332,6 @@ public final class Main {
             }
         } catch (IOException ex) {
             print("无法打开目录：" + ex.getMessage());
-        }
-    }
-
-    /** 图片目录输入框变化后刷新原图预览。 */
-    private void refreshSourcePreview() {
-        String path = inputField.getText().trim();
-        if (path.isEmpty()) {
-            preview.loadSource(null);
-            return;
-        }
-        File dir = new File(path);
-        if (dir.isDirectory()) {
-            preview.loadSource(dir);
         }
     }
 

@@ -4,307 +4,176 @@ import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.DefaultListModel;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-import javax.swing.JSplitPane;
-import javax.swing.JTabbedPane;
-import javax.swing.ListSelectionModel;
-import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
+import javax.swing.SwingConstants;
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 
-/**
- * 预览区：两个页签。
- * <ul>
- *   <li>原图：选好图片目录后立刻列出目录里的图，逐张看，不用等打包</li>
- *   <li>图集结果：打包完成后列出所有页面，可切换</li>
- * </ul>
- */
+/** 打包结果预览：多页时用下拉框切换，自动缩放适应面板。 */
 public final class PreviewPanel extends JPanel {
 
-    private static final List<String> IMAGE_EXT = Arrays.asList(
-            ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tga");
-
-    private final JTabbedPane tabs = new JTabbedPane();
-    private final SourceView sourceView = new SourceView();
-    private final AtlasView atlasView = new AtlasView();
+    private final JComboBox<String> pageBox = new JComboBox<>();
+    private final ImageCanvas canvas = new ImageCanvas();
+    private final JLabel info = new JLabel("打包后在这里预览图集", SwingConstants.CENTER);
+    private final List<File> pages = new ArrayList<>();
+    private boolean loading;
 
     public PreviewPanel() {
         setLayout(new BorderLayout());
-        setBorder(BorderFactory.createTitledBorder("预览"));
-        tabs.addTab("原图", sourceView);
-        tabs.addTab("图集结果", atlasView);
-        add(tabs, BorderLayout.CENTER);
+        setBorder(BorderFactory.createTitledBorder("图集预览"));
+
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.X_AXIS));
+        top.add(new JLabel("页面"));
+        top.add(Box.createHorizontalStrut(6));
+        pageBox.setMaximumSize(new Dimension(220, 26));
+        pageBox.addActionListener(e -> {
+            if (!loading) {
+                showPage(pageBox.getSelectedIndex());
+            }
+        });
+        top.add(pageBox);
+        top.add(Box.createHorizontalGlue());
+        add(top, BorderLayout.NORTH);
+
+        add(new JScrollPane(canvas), BorderLayout.CENTER);
+
+        info.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        add(info, BorderLayout.SOUTH);
     }
 
-    /** 图片目录变化时调用：立即扫描并显示目录里的散图。 */
-    public void loadSource(File dir) {
-        sourceView.load(dir);
-        tabs.setSelectedIndex(0);
-    }
-
-    /** 打包完成后调用：加载生成的图集页面并切到结果页签。 */
-    public void loadAtlas(File dir, String baseName) {
-        atlasView.load(dir, baseName);
-        tabs.setSelectedIndex(1);
-    }
-
-    public void clearAtlas() {
-        atlasView.clear();
-    }
-
-    public int getSourceCount() {
-        return sourceView.count();
-    }
-
-    // ---------------------------------------------------------------- 原图页签
-
-    private static final class SourceView extends JPanel {
-        private final DefaultListModel<String> model = new DefaultListModel<>();
-        private final JList<String> list = new JList<>(model);
-        private final ImageView view = new ImageView();
-        private final JLabel header = new JLabel("选择图片目录后，这里会列出目录里的图");
-        private final JLabel info = new JLabel(" ", JLabel.CENTER);
-        private final List<File> files = new ArrayList<>();
-        private int loadSeq;
-
-        SourceView() {
-            setLayout(new BorderLayout(6, 6));
-            setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-
-            JPanel top = new JPanel();
-            top.setLayout(new BoxLayout(top, BoxLayout.X_AXIS));
-            top.add(header);
-            top.add(Box.createHorizontalGlue());
-            add(top, BorderLayout.NORTH);
-
-            list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-            list.setFixedCellWidth(200);
-            list.addListSelectionListener(e -> {
-                if (!e.getValueIsAdjusting()) {
-                    showSelected();
-                }
-            });
-
-            JScrollPane listScroll = new JScrollPane(list);
-            listScroll.setPreferredSize(new Dimension(210, 260));
-            JScrollPane viewScroll = new JScrollPane(view);
-
-            JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, listScroll, viewScroll);
-            split.setResizeWeight(0);
-            split.setContinuousLayout(true);
-            add(split, BorderLayout.CENTER);
-
-            info.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
-            add(info, BorderLayout.SOUTH);
-        }
-
-        int count() {
-            return files.size();
-        }
-
-        void load(File dir) {
-            model.clear();
-            files.clear();
-            view.setImage(null);
-            if (dir == null || !dir.isDirectory()) {
-                header.setText("选择图片目录后，这里会列出目录里的图");
-                info.setText(" ");
-                return;
+    /** 扫描输出目录里属于本次图集的页面图片（pack.png、pack2.png…）。 */
+    public void load(File dir, String baseName) {
+        pages.clear();
+        loading = true;
+        pageBox.removeAllItems();
+        if (dir != null && dir.isDirectory()) {
+            List<File> found = new ArrayList<>();
+            File direct = new File(dir, baseName + ".png");
+            File directJpg = new File(dir, baseName + ".jpg");
+            if (direct.isFile()) {
+                found.add(direct);
+            } else if (directJpg.isFile()) {
+                found.add(directJpg);
             }
-            File[] all = dir.listFiles(f -> f.isFile() && isImage(f.getName()));
-            if (all == null) {
-                all = new File[0];
-            }
-            Arrays.sort(all, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
-            long total = 0;
-            for (File f : all) {
-                files.add(f);
-                model.addElement(f.getName());
-                total += f.length();
-            }
-            header.setText("共 " + files.size() + " 张，合计 " + human(total) + "（标注了 " + IMAGE_EXT.size() + " 种后缀）");
-            if (files.isEmpty()) {
-                info.setText("这个目录里没有可识别为图片的文件");
-                return;
-            }
-            list.setSelectedIndex(0);
-        }
-
-        private void showSelected() {
-            int i = list.getSelectedIndex();
-            if (i < 0 || i >= files.size()) {
-                return;
-            }
-            File f = files.get(i);
-            final int seq = ++loadSeq;
-            info.setText(f.getName() + " · 读取中…");
-            new SwingWorker<BufferedImage, Void>() {
-                @Override
-                protected BufferedImage doInBackground() {
-                    try {
-                        return ImageIO.read(f);
-                    } catch (IOException ex) {
-                        return null;
-                    }
-                }
-
-                @Override
-                protected void done() {
-                    if (seq != loadSeq) {
-                        return;
-                    }
-                    try {
-                        BufferedImage img = get();
-                        view.setImage(img);
-                        if (img == null) {
-                            info.setText(f.getName() + " · 无法解码这个格式（TGA/WebP 需要引擎侧处理）");
-                        } else {
-                            info.setText(f.getName() + " · " + img.getWidth() + "×" + img.getHeight()
-                                    + " · " + human(f.length()));
-                        }
-                    } catch (Exception ex) {
-                        info.setText(f.getName() + " · 读取失败：" + ex.getMessage());
-                    }
-                }
-            }.execute();
-        }
-
-        private static boolean isImage(String name) {
-            String n = name.toLowerCase(Locale.ROOT);
-            for (String ext : IMAGE_EXT) {
-                if (n.endsWith(ext)) {
-                    return true;
+            for (int i = 2; i < 1000; i++) {
+                File f = new File(dir, baseName + i + ".png");
+                File g = new File(dir, baseName + i + ".jpg");
+                if (f.isFile()) {
+                    found.add(f);
+                } else if (g.isFile()) {
+                    found.add(g);
+                } else {
+                    break;
                 }
             }
-            return false;
+            found.sort(Comparator.comparing(File::getName));
+            pages.addAll(found);
         }
 
-        private static String human(long bytes) {
-            if (bytes < 1024) {
-                return bytes + " B";
-            }
-            if (bytes < 1024 * 1024) {
-                return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
-            }
-            return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
-        }
-    }
-
-    // ------------------------------------------------------------ 图集结果页签
-
-    private static final class AtlasView extends JPanel {
-        private final JComboBox<String> pageBox = new JComboBox<>();
-        private final ImageView view = new ImageView();
-        private final JLabel info = new JLabel("打包完成后在这里看图集", JLabel.CENTER);
-        private final List<File> pages = new ArrayList<>();
-        private boolean loading;
-
-        AtlasView() {
-            setLayout(new BorderLayout(6, 6));
-            setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
-
-            JPanel top = new JPanel();
-            top.setLayout(new BoxLayout(top, BoxLayout.X_AXIS));
-            top.add(new JLabel("页面"));
-            top.add(Box.createHorizontalStrut(6));
-            pageBox.setMaximumSize(new Dimension(220, 26));
-            pageBox.addActionListener(e -> {
-                if (!loading) {
-                    showPage(pageBox.getSelectedIndex());
-                }
-            });
-            top.add(pageBox);
-            top.add(Box.createHorizontalGlue());
-            add(top, BorderLayout.NORTH);
-
-            add(new JScrollPane(view), BorderLayout.CENTER);
-            info.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
-            add(info, BorderLayout.SOUTH);
-        }
-
-        void load(File dir, String baseName) {
-            pages.clear();
-            loading = true;
-            pageBox.removeAllItems();
-            if (dir != null && dir.isDirectory()) {
-                File first = firstExisting(dir, baseName);
-                if (first != null) {
-                    pages.add(first);
-                }
-                for (int i = 2; i < 1000; i++) {
-                    File f = firstExisting(dir, baseName + i);
-                    if (f == null) {
-                        break;
-                    }
-                    pages.add(f);
-                }
-            }
-            if (pages.isEmpty()) {
-                view.setImage(null);
-                info.setText("没有可预览的图集图片");
-                loading = false;
-                return;
-            }
-            for (File f : pages) {
-                pageBox.addItem(f.getName());
-            }
-            pageBox.setSelectedIndex(0);
+        if (pages.isEmpty()) {
+            canvas.setImage(null);
+            info.setText("没有可预览的图集图片");
             loading = false;
-            showPage(0);
+            return;
         }
-
-        private static File firstExisting(File dir, String base) {
-            File png = new File(dir, base + ".png");
-            if (png.isFile()) {
-                return png;
-            }
-            File jpg = new File(dir, base + ".jpg");
-            return jpg.isFile() ? jpg : null;
+        for (File f : pages) {
+            pageBox.addItem(f.getName());
         }
+        pageBox.setSelectedIndex(0);
+        loading = false;
+        showPage(0);
+    }
 
-        private void showPage(int index) {
-            if (index < 0 || index >= pages.size()) {
-                return;
-            }
-            File f = pages.get(index);
-            try {
-                BufferedImage img = ImageIO.read(f);
-                view.setImage(img);
-                if (img != null) {
-                    info.setText(f.getName() + " · " + img.getWidth() + "×" + img.getHeight()
-                            + " · 第 " + (index + 1) + "/" + pages.size() + " 页");
-                }
-            } catch (IOException ex) {
-                info.setText("读取失败：" + ex.getMessage());
-            }
+    private void showPage(int index) {
+        if (index < 0 || index >= pages.size()) {
+            return;
         }
-
-        void clear() {
-            pages.clear();
-            loading = true;
-            pageBox.removeAllItems();
-            loading = false;
-            view.setImage(null);
-            info.setText("打包完成后在这里看图集");
+        File f = pages.get(index);
+        try {
+            BufferedImage img = ImageIO.read(f);
+            canvas.setImage(img);
+            if (img != null) {
+                info.setText(f.getName() + " · " + img.getWidth() + "×" + img.getHeight()
+                        + " · 第 " + (index + 1) + "/" + pages.size() + " 页");
+            }
+        } catch (IOException ex) {
+            info.setText("读取失败：" + ex.getMessage());
         }
     }
 
-    /** 供外部在 EDT 外触发的便捷封装。 */
-    public void loadSourceLater(File dir) {
-        SwingUtilities.invokeLater(() -> loadSource(dir));
+    public void clear() {
+        pages.clear();
+        loading = true;
+        pageBox.removeAllItems();
+        loading = false;
+        canvas.setImage(null);
+        info.setText("打包后在这里预览图集");
+    }
+
+    /** 画布：方格底 + 居中等比缩放。 */
+    private static final class ImageCanvas extends JComponent {
+        private BufferedImage image;
+
+        void setImage(BufferedImage image) {
+            this.image = image;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+            int w = getWidth();
+            int h = getHeight();
+
+            // 透明区域的棋盘格
+            int cell = 12;
+            for (int y = 0; y < h; y += cell) {
+                for (int x = 0; x < w; x += cell) {
+                    boolean dark = ((x / cell) + (y / cell)) % 2 == 0;
+                    g2.setColor(dark ? new Color(0x3A3A3A) : new Color(0x2E2E2E));
+                    g2.fillRect(x, y, cell, cell);
+                }
+            }
+
+            if (image != null) {
+                double fit = Math.min((w - 16) / (double) image.getWidth(), (h - 16) / (double) image.getHeight());
+                double scale = Math.min(fit, 2.0);
+                if (scale <= 0) {
+                    scale = 0.01;
+                }
+                int dw = Math.max(1, (int) Math.round(image.getWidth() * scale));
+                int dh = Math.max(1, (int) Math.round(image.getHeight() * scale));
+                int dx = (w - dw) / 2;
+                int dy = (h - dh) / 2;
+                g2.drawImage(image, dx, dy, dw, dh, null);
+                g2.setColor(new Color(0x66FFFFFF, true));
+                g2.setStroke(new BasicStroke(1f));
+                g2.drawRect(dx, dy, dw, dh);
+            }
+
+            g2.dispose();
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(360, 320);
+        }
     }
 }
