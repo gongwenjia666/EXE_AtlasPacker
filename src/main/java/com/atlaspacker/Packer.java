@@ -89,6 +89,9 @@ public final class Packer {
         settings.prettyPrint = true;
         // 新版文本格式（bounds/offsets）更容易被转换器解析，这里固定用它
         settings.legacyOutput = false;
+        // 不把文件名末尾的数字当动画帧序号剥掉：保留 hero_01 这样的完整名字，
+        // 否则 hero_01/hero_02 会变成同名的 hero + index，转成 JSON 后会重名
+        settings.useIndexes = false;
         settings.atlasExtension = ".atlas";
         settings.scale = new float[]{o.scale};
         settings.scaleSuffix = new String[]{""};
